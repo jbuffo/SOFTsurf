@@ -216,7 +216,6 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
             if exist([num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m'],'dir')
                 rmdir([num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m'],'s')
             end
-            % system(['rm -rf ',num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m']);
         
         end
     
@@ -373,11 +372,5 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
         delete('pout.0')
     end
 
-    % for i=1:num_salinities
-    %     system(['rm -rf ',num2str(salinity(i)),'ppt/'])
-    % end
-    % system('rm -f diagnostics.csv')
-    % system('rm -f diagnosticsLatest.csv')
-    % system('rm -f pout.0')
     
 end
