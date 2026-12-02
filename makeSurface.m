@@ -9,6 +9,7 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
     num_salinities=length(salinity);         % Number of salinities being swept through
     num_sim_size=4;           % Number of domain sizes simulated
     cell_array_hold=cell(num_salinities,num_sim_size);     % preallocate cell array to add results into
+    cell_array_hold_2=cell(num_salinities,num_sim_size);   % preallocate 2nd cell array to add (z,t) results into for calculating v (interface velocity)
     
     %salinity=[130,170];                         % Salinity values to cover
     simulation_size=[10,80,1000,2000];          % y domain size in meters for each domain size run
@@ -30,9 +31,9 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
                 domain_height=1.0;          % In scale height units
                 y_grid=256;                 % Number of grid elements in y-direction (resolution=domain_height*h/y_grid)
                 x_grid=256;                 % Number of grid elements in x-direction
-                chk_interval=10000;          % Checkpoint file interval (number of time steps)
-                plot_period=0.05;          % Plot file period (in dimensionless time)
-                max_step=25000;             % Max number of time step iterations
+                chk_interval=10000;         % Checkpoint file interval (number of time steps)
+                plot_interval=1000;         % Plot file period (in timesteps)
+                max_step=10000;             % Max number of time step iterations
                 max_time=50.0;              % Max dimensionless time
                 min_time=50.0;              % Minimum dimensionless time
                 h=10;                       % Scale height
@@ -41,7 +42,7 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
                 y_grid=256;                 % Number of grid elements in y-direction (resolution=domain_height*h/y_grid)
                 x_grid=32;                  % Number of grid elements in x-direction
                 chk_interval=10000;         % Checkpoint file interval (number of time steps)
-                plot_period=0.5;           % Plot file period (in dimensionless time)
+                plot_interval=5000;         % Plot file period (in timesteps)
                 max_step=120000;            % Max number of time step iterations
                 max_time=50.0;              % Max dimensionless time
                 min_time=50.0;              % Minimum dimensionless time
@@ -50,8 +51,8 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
                 domain_height=1.0;          % In scale height units
                 y_grid=128;                 % Number of grid elements in y-direction (resolution=domain_height*h/y_grid)
                 x_grid=128;                 % Number of grid elements in x-direction
-                chk_interval=100000;         % Checkpoint file interval (number of time steps)
-                plot_period=0.005;          % Plot file period (in dimensionless time)
+                chk_interval=100000;        % Checkpoint file interval (number of time steps)
+                plot_interval=20000;        % Plot file period (in timesteps)
                 max_step=500000;            % Max number of time step iterations
                 max_time=50.0;              % Max dimensionless time
                 min_time=50.0;              % Minimum dimensionless time
@@ -60,8 +61,8 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
                 domain_height=2.0;          % In scale height units
                 y_grid=128;                 % Number of grid elements in y-direction (resolution=domain_height*h/y_grid)
                 x_grid=16;                  % Number of grid elements in x-direction
-                chk_interval=100000;         % Checkpoint file interval (number of time steps)
-                plot_period=0.005;          % Plot file period (in dimensionless time)
+                chk_interval=100000;        % Checkpoint file interval (number of time steps)
+                plot_interval=50000;        % Plot file period (in timesteps)
                 max_step=850000;            % Max number of time step iterations
                 max_time=50.0;              % Max dimensionless time
                 min_time=50.0;              % Minimum dimensionless time
@@ -146,7 +147,7 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'main.max_time=',['main.max_time=',num2str(max_time)])
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'main.min_time=',['main.min_time=',num2str(min_time)])
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'main.num_cells=',['main.num_cells=',num2str(x_grid),' ',num2str(y_grid),' 32'])
-            func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'main.plot_period=',['main.plot_period=',num2str(plot_period)])
+            func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'main.plot_interval=',['main.plot_interval=',num2str(plot_interval)])
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'parameters.K=',['parameters.K=',num2str(K_ratio)])
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'parameters.compositionRatio=',['parameters.compositionRatio=',num2str(C_ratio)])
             func_replace_string(['inputs',num2str(i)],['inputs',num2str(i)],'parameters.eutecticComposition=',['parameters.eutecticComposition=',num2str(C_e)])
@@ -210,22 +211,57 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
             dT_dz_save=dT_dz(1:depth_interface);
             S_ice_save=avg_dim_S(1:depth_interface);
     
-            cell_array_hold{i,j}=[S_ocean,dT_dz_save,S_ice_save];
+            cell_array_hold{i,j}=[S_ocean,dT_dz_save,S_ice_save,depths];
+
+                % % % % SECTION ATTEMPTING TO ADD VELOCITY CALCULATION START % % % %
+                % extract interface depth (z) and time (t) from all plot files to ultimately calculate interface velocity (v)
+                z_hold=zeros(max_step/plot_interval+1,1);
+                t_hold=zeros(max_step/plot_interval+1,1);
+                frame_list=[plot_interval:plot_interval:max_step];
+                for iii=2:max_step/plot_interval+1
+                    ml = MushyLayerOutput(2, frame_list(iii-1), output_dir, actual_plot_prefix, true);
+        
+                    porosity = ml.dataForComp(ml.components.Porosity).';
+                    Phi = flipud(porosity);
+                    avg_Phi = mean(Phi,2);
+                    nondim_time = ml.t;
+                    dim_time = nondim_time*h^2*c_br*rho_br/k_br;
+                    
+                    % find bottom of mushy layer interface in grid cells
+                    depth_interface=1;
+                    for k=1:length(avg_Phi)
+                        if avg_Phi(k)<0.95 && k<0.85*length(avg_Phi)
+                            depth_interface=k;
+                        else
+                            break
+                        end
+                    end
+        
+                    % change to dimensional depth (resolution * interface depth in grid cells)
+                    dim_depth_interface=(h/y_grid)*depth_interface;
+        
+                    % add time and interface depth to hold matrices
+                    z_hold(iii)=dim_depth_interface;
+                    t_hold(iii)=dim_time;
+                end
+        
+                % save values to cell array #2 {z, t}
+                cell_array_hold_2{i,j}=[z_hold,t_hold];
+                % % % % SECTION ATTEMPTING TO ADD VELOCITY CALCULATION END % % % %
     
             % delete folder for that salinity-domain size pair as we're done with it and can save space
             if exist([num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m'],'dir')
                 rmdir([num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m'],'s')
             end
-            % system(['rm -rf ',num2str(salinity(i)),'ppt/',num2str(simulation_size(j)),'m']);
         
         end
     
     end
     
-    %% OUTSIDE OF PARFOR LOOP - SAVE ALL DATA INTO CELL ARRAY
-    save('All_values_array.mat','cell_array_hold');
+    %% OUTSIDE OF PARFOR LOOP - SAVE ALL DATA INTO CELL ARRAYS
+    save('All_values_array.mat','cell_array_hold','cell_array_hold_2');
     
-    %% ORGANIZE DATA FOR CURVE FITTING AND INTERPOLATION
+    %% ORGANIZE DATA FOR CURVE FITTING AND INTERPOLATION (DT/DZ)
     % matrices for gathering fitlines and scatter points for plotting and
     % interpolation
     fitlines=cell(1,num_salinities);
@@ -339,13 +375,190 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
     savefig(h,'Surface.fig')
     
     %% NOW SAVE THIS INTERPOLATED SURFACE AS A FUNCTION HANDLE THAT CAN BE CALLED AS S_ICE=GETVAL(S_OC,DT/TZ)
-    SOFTsurf.S_ice = @(S_oc,dTdz) griddata(all_vals_fit(:,1),all_vals_fit(:,2),min(all_vals_fit(:,3),all_vals_fit(:,1)),S_oc,dTdz);
+    SOFTsurf.S_ice_dTdz = @(S_oc,dTdz) griddata(all_vals_fit(:,1),all_vals_fit(:,2),min(all_vals_fit(:,3),all_vals_fit(:,1)),S_oc,dTdz);
+
+    % save another interpolated surface function handle that can be called as S_ICE=GETVAL(S_OC,Q), where Q=-k_ice*(dT/dz) is heat flux and k_ice=2.0 (W/m*K); can directly call from S_ice_dTdz function above
+    SOFTsurf.S_ice_q = @(S_oc,q) griddata(all_vals_fit(:,1),all_vals_fit(:,2),min(all_vals_fit(:,3),all_vals_fit(:,1)),S_oc,-q/2.0);
 
     % saving a gridded interpolant as an option to speed up search (test % errors more thoroughly - so far < 1.5% for all tested values)
     [xq2,yq2]=meshgrid([0:2.5:C_e],[0:0.1:max(all_vals_fit(:,2))]);
     zq2=griddata(all_vals_fit(:,1),all_vals_fit(:,2),min(all_vals_fit(:,3),all_vals_fit(:,1)),xq2,yq2,'linear');
     interp_grid = griddedInterpolant(xq2',yq2',zq2','linear');
-    SOFTsurf.S_ice_fast = @(S_oc,dTdz) interp_grid(S_oc,dTdz);
+    SOFTsurf.S_ice_fast_dTdz = @(S_oc,dTdz) interp_grid(S_oc,dTdz);
+    
+    % saving a gridded interpolant lookup for heat flux using S_ice_fast_dTdz and Q=-k_ice*(dT/dz) & k_ice=2.0 (W/m*K)
+    SOFTsurf.S_ice_fast_q = @(S_oc,q) interp_grid(S_oc,-q/2.0);
+
+
+
+
+
+
+        % % % % SECTION ATTEMPTING TO ADD VELOCITY CALCULATION START % % % %
+        %% ORGANIZE DATA FOR CURVE FITTING AND INTERPOLATION (v)
+        % matrices for gathering fitlines and scatter points for plotting and
+        % interpolation
+        fitlines=cell(1,num_salinities);
+        fitpoints=cell(1,num_salinities);
+        actualpoints=cell(1,num_salinities);
+        
+        for i=1:num_salinities
+            hold_mat=[];
+            for j=1:num_sim_size
+                hold_mat=[hold_mat;cell_array_hold_2{i,j}];
+            end
+        
+            % hold_mat == [z, t]
+            sort_hold_mat=sortrows(hold_mat,2);
+
+            % fitting Stefan solution to interface location vs. time - assuming Kappa_i=k_i/(rho_i*c_i)=2/(917*2000)=1.0905e-06
+            ft_sqrt=fittype('a*sqrt((1.0905e-06)*t)','dependent',{'z'},'independent',...
+                {'t'},'coefficients',{'a'});
+
+            % turn fit warnings off
+            warning('off', 'all');
+
+            % fit (z,t) data to sqrt fit
+            f=fit(sort_hold_mat(:,2),sort_hold_mat(:,1),ft_sqrt);
+
+            % get min and max time values to interpolate data for v values
+            t_min = min(sort_hold_mat(:,2));
+            t_max = max(sort_hold_mat(:,2));
+
+            % load (S_oc, dT/dz, S_ice, depths) values for the given salinity to extract depth values we need
+            hold_mat=[];
+            for j=1:num_sim_size
+                hold_mat=[hold_mat;cell_array_hold{i,j}];
+            end
+
+            % hold_mat == [S_oc, dT/dz, S_ice, depths]
+            sort_hold_mat=sortrows(hold_mat,4);
+
+            % target grid cell depths
+            target_depths=hold_mat(:,4);
+
+            % evaluate fit across dense spacing to interpolate data and get target times associated with target depths for v=dz/dt evaluation
+            t_range = linspace(t_min,t_max,1e8);
+            z_range = feval(f,t_range);
+            t_vals = interp(z_range,t_range,target_depths);
+
+            % evaluate the derivative of the fit function to get velocity when the interface is at the target depths v=dz/dt
+            v_vals = differentiate(f,t_vals);
+            sort_hold_mat = [sort_hold_mat,v_vals];
+        
+            % curve fit to quasi-analytical solution from Buffo et al., 2021 paper
+            % fit from 2021 paper - here we assume v ~ dT/dz and keep the same analytical solution with modified coefficients
+            ft=fittype('a+(b*(v+c)/(d+f*v))*(1-h*exp(-k/v))','dependent',{'y'},'independent',...
+                {'v'},'coefficients',{'a','b','c','d','f','h','k'});
+    
+            % bounds for coefficients to prevent fit errors
+            opts = fitoptions('Method', 'NonlinearLeastSquares');
+            opts.Lower = [-Inf, -Inf, -Inf, 1e-5, -Inf, -Inf, 0];  % avoid d near 0, k ≥ 0
+            opts.Upper = [Inf, Inf, Inf, Inf, Inf, Inf, Inf];
+    
+            % turn fit warnings off
+            warning('off', 'all');
+    
+            % fit curve (250x) and create values along the best fit line (max r^2)
+            yfit_hold=[];
+            rsq_hold=[];
+            f_hold=cell(1,250);
+            for k=1:250
+                f=fit(v_vals,sort_hold_mat(:,3),ft,opts);
+                xfit = sort([linspace(0,1,10000), linspace(min(v_vals),max(v_vals),100000)]);        % add 0-1 values
+                yfit = feval(f, xfit);                                                              % prevent negative salt(?)
+                rsq = 1 - sum((sort_hold_mat(:,3) - f(v_vals)).^2) / sum((sort_hold_mat(:,3) - mean(sort_hold_mat(:,3))).^2);
+                yfit_hold=[yfit_hold yfit];
+                rsq_hold=[rsq_hold rsq];
+                f_hold{k}=f;
+            end
+            [maxval, loc]=max(rsq_hold);
+            yfit=yfit_hold(:,loc);
+            f=f_hold{loc};
+            % force monotonicity with increasing ocean salinity outside of real data
+            % (remedy decreasing/negative fit values for high S_oc & low dT/dz beyond lowest simulated values)
+            for l=1:length(yfit)
+                if i==1
+                    continue
+                elseif xfit(l)>=min(v_vals)
+                    continue
+                else
+                    f_test=[];
+                    for xx=1:i-1
+                        f_test_fct=fitlines{xx};
+                        f_test=[f_test feval(f_test_fct,xfit(l))];
+                    end
+                    if yfit(l)<max(f_test)
+                        yfit(l)=max(f_test);
+                    else
+                        continue
+                    end
+                end
+            end
+            % append values and fit lines to cell arrays for plotting and
+            % interpolation
+            fitlines{i}=f;
+            fitpoints{i}=[salinity(i)*ones(length(xfit),1),xfit',yfit];
+            actualpoints{i}=sort_hold_mat;
+        end
+        
+        %% CREATE INTERPOLATED SURFACE OF THE RESULTANT FIT LINES (WITH MAX S_ICE=S_OC) AND PLOT TO VALIDATE
+        % plot results to make sure the fits/interpolation looks good
+        h2 = figure;
+        hold on
+        all_vals_fit=[];
+        all_vals_real=[];
+        % plot all the fit lines for each S_oc value simulated and accumulate all
+        % scatter values for the interpolation
+        for i=1:num_salinities
+            hold_mat_fit=fitpoints{i};
+            hold_mat_real=actualpoints{i};
+            plot3(hold_mat_fit(:,1),hold_mat_fit(:,5),hold_mat_fit(:,3),'r','LineWidth',2)
+            all_vals_fit=[all_vals_fit;hold_mat_fit];
+            all_vals_real=[all_vals_real;hold_mat_real];
+        end
+        % plot all simulated datapoints
+        scatter3(all_vals_real(:,1),all_vals_real(:,5),all_vals_real(:,3),'k')
+        % create mesh grid to sample interpolation surface on
+    
+        %[xq,yq]=meshgrid([0:5:max(salinity)],[min(all_vals_fit(:,2)):5:max(all_vals_fit(:,2))]);
+        [xq,yq]=meshgrid([0:2.5:C_e],[0:0.25:max(all_vals_fit(:,5))]);
+    
+        v_vals=[0:0.25:max(all_vals_real(:,5))]';
+        % add S_oc=0 => S_ice=0 values
+        all_vals_fit=[all_vals_fit;zeros(length(v_vals),1),v_vals,zeros(length(v_vals),1)];
+        % add S_oc=C_e => S_ice=C_e values
+        all_vals_fit=[all_vals_fit;C_e*ones(length(v_vals),1),v_vals,C_e*ones(length(v_vals),1)];
+        % interpolate gridded data points and restrict S_ice<S_oc
+        zq=griddata(all_vals_fit(:,1),all_vals_fit(:,5),min(all_vals_fit(:,3),all_vals_fit(:,1)),xq,yq,'linear');
+        surf(xq,yq,zq);
+        xlim([0 C_e])
+        ylim([0 20])
+        zlim([0 C_e+10])
+        xlabel('Ocean Salinity (ppt)')
+        ylabel('Interface Velocity (m/s)')
+        zlabel('Ice Salinity (ppt)')
+        set(gca,'FontSize',20)
+        
+        % save the figure
+        savefig(h2,'Surface2.fig')
+        
+        %% NOW SAVE THIS INTERPOLATED SURFACE AS A FUNCTION HANDLE THAT CAN BE CALLED AS S_ICE=GETVAL(S_OC,V)
+        SOFTsurf.S_ice_v = @(S_oc,v) griddata(all_vals_fit(:,1),all_vals_fit(:,5),min(all_vals_fit(:,3),all_vals_fit(:,1)),S_oc,v);
+    
+        % saving a gridded interpolant as an option to speed up search (test % errors more thoroughly - so far < 1.5% for all tested values)
+        [xq2,yq2]=meshgrid([0:2.5:C_e],[0:0.01:max(all_vals_fit(:,5))]);
+        zq2=griddata(all_vals_fit(:,1),all_vals_fit(:,5),min(all_vals_fit(:,3),all_vals_fit(:,1)),xq2,yq2,'linear');
+        interp_grid = griddedInterpolant(xq2',yq2',zq2','linear');
+        SOFTsurf.S_ice_fast_v = @(S_oc,v) interp_grid(S_oc,v);
+        % % % % SECTION ATTEMPTING TO ADD VELOCITY CALCULATION END % % % %
+        
+
+
+
+
+
+
     
     %% SAVE THE SURFACE AS A .MAT SO THAT IT CAN BE RELOADED AND UTILIZED
     save(['Surf',saltname,'.mat'],'SOFTsurf','salinity','slope','C_e','beta','g','k_s','saltname','bodyname');
@@ -373,11 +586,5 @@ function SOFTsurf = makeSurface(salinity,slope,C_e,beta,g,k_s,saltname,bodyname,
         delete('pout.0')
     end
 
-    % for i=1:num_salinities
-    %     system(['rm -rf ',num2str(salinity(i)),'ppt/'])
-    % end
-    % system('rm -f diagnostics.csv')
-    % system('rm -f diagnosticsLatest.csv')
-    % system('rm -f pout.0')
     
 end
